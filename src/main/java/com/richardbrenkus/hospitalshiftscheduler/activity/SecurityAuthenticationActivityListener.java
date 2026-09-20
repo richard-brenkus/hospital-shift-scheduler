@@ -2,7 +2,6 @@ package com.richardbrenkus.hospitalshiftscheduler.activity;
 
 import com.richardbrenkus.hospitalshiftscheduler.config.constants.ActivityType;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.security.authentication.event.AbstractAuthenticationFailureEvent;
 import org.springframework.security.authentication.event.AuthenticationSuccessEvent;
@@ -11,7 +10,6 @@ import org.springframework.stereotype.Component;
 
 @Component
 @RequiredArgsConstructor
-@Slf4j
 public class SecurityAuthenticationActivityListener {
 
     private final ActivityPublisher activityPublisher;
@@ -49,7 +47,6 @@ public class SecurityAuthenticationActivityListener {
         return trimmed.length() <= 100 ? trimmed : trimmed.substring(0, 100);
     }
 
-    @SuppressWarnings("unused")
     private String safeFailureReason(AbstractAuthenticationFailureEvent event) {
         return event.getClass().getSimpleName();
     }
