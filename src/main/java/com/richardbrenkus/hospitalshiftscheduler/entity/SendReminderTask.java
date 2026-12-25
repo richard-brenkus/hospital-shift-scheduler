@@ -25,6 +25,15 @@ public class SendReminderTask {
     private Long version;
 
     private boolean isActive;
+
+    /**
+     * Distinguishes an explicit administrator cancellation from the natural
+     * completion of all configured reminder occurrences. An inactive task may
+     * still have committed outbox jobs that must be delivered.
+     */
+    @Column(name = "disabled_by_admin", nullable = false)
+    private boolean disabledByAdmin;
+
     private Instant startSendingTime;
     private Instant creationTime;
     private int frequencyInDays;

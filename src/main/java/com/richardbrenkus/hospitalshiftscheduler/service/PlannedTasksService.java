@@ -70,16 +70,19 @@ public class PlannedTasksService {
         SendReminderTask task = getSendReminderTaskForUpdate();
 
         if (!form.isSendReminderTaskActive()) {
-            if (task.isActive()) {
-                task.setActive(false);
+            boolean stateChanged = task.isActive() || !task.isDisabledByAdmin();
 
-                int canceledCount = reminderEmailOutboxRepository.deleteDispatchableBySourceTaskId(task.getId());
+            task.setActive(false);
+            task.setDisabledByAdmin(true);
 
+            int canceledCount = reminderEmailOutboxRepository.deleteDispatchableBySourceTaskId(task.getId());
+
+            if (stateChanged) {
                 activityPublisher.publishSuccess(ActivityType.ADMIN_SETTINGS_CHANGED, "SendReminderTask", String.valueOf(task.getId()), "Reminder task disabled");
+            }
 
-                if (canceledCount > 0) {
-                    activityPublisher.publishSuccess(ActivityType.REMINDER_EMAIL_JOBS_CANCELED, "ReminderEmailOutbox", String.valueOf(task.getId()), "Cancelled " + canceledCount + " pending reminder email job(s) after admin disabled reminders");
-                }
+            if (canceledCount > 0) {
+                activityPublisher.publishSuccess(ActivityType.REMINDER_EMAIL_JOBS_CANCELED, "ReminderEmailOutbox", String.valueOf(task.getId()), "Cancelled " + canceledCount + " pending reminder email job(s) after admin disabled reminders");
             }
             return;
         }
@@ -91,6 +94,7 @@ public class PlannedTasksService {
         validateReminderConfigurationForPersistence(form, startSendingTime, finalSubmissionTime, now);
 
         task.setActive(true);
+        task.setDisabledByAdmin(false);
         task.setStartSendingTime(startSendingTime);
         task.setRepetitions(form.getReminderRepetitions());
         task.setFrequencyInDays(form.getReminderSendingFrequencyInDays());

@@ -74,8 +74,8 @@ public class ReminderEmailOutboxProcessor {
     }
 
     private void processClaimedJob(ReminderEmailOutboxClaimService.ClaimedReminderEmailJob job) {
-        if (isReminderTaskInactive()) {
-            cancelJobBecauseTaskInactive(job);
+        if (isReminderTaskDisabledByAdmin()) {
+            cancelJobBecauseTaskDisabledByAdmin(job);
             return;
         }
 
@@ -142,8 +142,7 @@ public class ReminderEmailOutboxProcessor {
 
                 case DEAD -> publishFailedActivity(job.outboxId(), safeFailureReason, true);
 
-                case NOT_CHANGED ->
-                        log.warn("Delivery failed for outbox job {}, but its claim token no longer owns the row. The failure was not applied to a newer claim.", job.outboxId());
+                case NOT_CHANGED -> log.warn("Delivery failed for outbox job {}, but its claim token no longer owns the row. The failure was not applied to a newer claim.", job.outboxId());
             }
         } catch (RuntimeException completionException) {
             log.error("Reminder email delivery failed for outbox job {}, and the job could not be completed as FAILED or DEAD", job.outboxId(), completionException);
@@ -166,11 +165,14 @@ public class ReminderEmailOutboxProcessor {
         }
     }
 
-    private boolean isReminderTaskInactive() {
-        return sendReminderTaskRepository.findById(SendReminderTask.SINGLETON_ID).map(SendReminderTask::isActive).map(active -> !active).orElse(false);
+    private boolean isReminderTaskDisabledByAdmin() {
+        return sendReminderTaskRepository
+                .findById(SendReminderTask.SINGLETON_ID)
+                .map(SendReminderTask::isDisabledByAdmin)
+                .orElse(true);
     }
 
-    private void cancelJobBecauseTaskInactive(ReminderEmailOutboxClaimService.ClaimedReminderEmailJob job) {
+    private void cancelJobBecauseTaskDisabledByAdmin(ReminderEmailOutboxClaimService.ClaimedReminderEmailJob job) {
         try {
             boolean canceled = completionService.cancelClaimedJob(job.outboxId(), job.claimToken());
 

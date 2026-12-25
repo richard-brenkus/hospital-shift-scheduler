@@ -67,6 +67,7 @@ class ReminderEmailOutboxProcessorTest {
 
     @Test
     void processPendingReminderJobs_shouldMarkSentAndPublishSuccess_whenDispatchSucceeds() {
+        stubReminderTask(true, false);
         when(repository.findDispatchableIds(anyList(), eq(NOW), any(Pageable.class))).thenReturn(List.of(1L));
         var job = claimedJob(1L, 1);
         when(claimService.claim(eq(1L), any(String.class), eq(NOW))).thenReturn(Optional.of(job));
@@ -81,6 +82,7 @@ class ReminderEmailOutboxProcessorTest {
 
     @Test
     void processPendingReminderJobs_shouldScheduleRetry_onTransientFailure() {
+        stubReminderTask(true, false);
         when(repository.findDispatchableIds(anyList(), eq(NOW), any(Pageable.class))).thenReturn(List.of(1L));
         var job = claimedJob(1L, 1);
         when(claimService.claim(eq(1L), any(String.class), eq(NOW))).thenReturn(Optional.of(job));
@@ -96,6 +98,7 @@ class ReminderEmailOutboxProcessorTest {
 
     @Test
     void processPendingReminderJobs_shouldMoveToDead_onPermanentFailure() {
+        stubReminderTask(true, false);
         when(repository.findDispatchableIds(anyList(), eq(NOW), any(Pageable.class))).thenReturn(List.of(1L));
         var job = claimedJob(1L, 1);
         when(claimService.claim(eq(1L), any(String.class), eq(NOW))).thenReturn(Optional.of(job));
@@ -119,12 +122,12 @@ class ReminderEmailOutboxProcessorTest {
 
         processor.processPendingReminderJobs();
 
-        verifyNoInteractions(emailReminderService);
-        verifyNoInteractions(completionService);
+        verifyNoInteractions(emailReminderService, completionService, sendReminderTaskRepository, activityPublisher);
     }
 
     @Test
     void processPendingReminderJobs_shouldContinueLoop_whenOneJobFailsUnexpectedly() {
+        stubReminderTask(true, false);
         when(repository.findDispatchableIds(anyList(), eq(NOW), any(Pageable.class))).thenReturn(List.of(1L, 2L));
         when(claimService.claim(eq(1L), any(String.class), eq(NOW))).thenThrow(new RuntimeException("claim exploded"));
         var okJob = claimedJob(2L, 1);
@@ -135,24 +138,27 @@ class ReminderEmailOutboxProcessorTest {
 
         // Second candidate must still be processed even if the first blew up.
         verify(emailReminderService).sendShiftRequestReminderEmail(any(), any(), any(), eq("idem-2"));
+        verify(completionService).markSent(2L, "claim-token-2", NOW);
+        verify(activityPublisher).publishSuccess(eq(ActivityType.REMINDER_EMAIL_SENT), eq("ReminderEmailOutbox"), eq("2"), any(String.class));
     }
 
     @Test
     void processPendingReminderJobs_shouldValidateBatchSizeBeforeQuerying() {
         ReflectionTestUtils.setField(processor, "batchSize", 0);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> processor.processPendingReminderJobs()).isInstanceOf(IllegalStateException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(processor::processPendingReminderJobs)
+                .isInstanceOf(IllegalStateException.class);
+
+        verifyNoInteractions(repository, claimService, completionService, emailReminderService, sendReminderTaskRepository, activityPublisher);
     }
 
     @Test
-    void processPendingReminderJobs_shouldSkipSmtpAndCancelClaim_whenReminderTaskIsInactive() {
+    void processPendingReminderJobs_shouldSkipSmtpAndCancelClaim_whenReminderTaskIsDisabledByAdmin() {
         when(repository.findDispatchableIds(anyList(), eq(NOW), any(Pageable.class))).thenReturn(List.of(1L));
         var job = claimedJob(1L, 1);
         when(claimService.claim(eq(1L), any(String.class), eq(NOW))).thenReturn(Optional.of(job));
 
-        SendReminderTask inactiveTask = new SendReminderTask();
-        inactiveTask.setActive(false);
-        when(sendReminderTaskRepository.findById(SendReminderTask.SINGLETON_ID)).thenReturn(Optional.of(inactiveTask));
+        stubReminderTask(false, true);
 
         when(completionService.cancelClaimedJob(eq(1L), eq("claim-token-1"))).thenReturn(true);
 
@@ -164,6 +170,49 @@ class ReminderEmailOutboxProcessorTest {
         verify(completionService, never()).markTransientFailure(any(), any(), any(), any());
         verify(completionService, never()).markPermanentFailure(any(), any(), any(), any());
         verifyNoInteractions(activityPublisher);
+    }
+
+    @Test
+    void processPendingReminderJobs_shouldDispatch_whenReminderTaskCompletedNaturally() {
+        when(repository.findDispatchableIds(anyList(), eq(NOW), any(Pageable.class))).thenReturn(List.of(1L));
+        var job = claimedJob(1L, 1);
+        when(claimService.claim(eq(1L), any(String.class), eq(NOW))).thenReturn(Optional.of(job));
+
+        // The schedule has ended, but its already-enqueued emails must still be delivered.
+        stubReminderTask(false, false);
+        when(completionService.markSent(1L, "claim-token-1", NOW)).thenReturn(true);
+
+        processor.processPendingReminderJobs();
+
+        verify(emailReminderService).sendShiftRequestReminderEmail("alice@example.test", "Alice", LocalDate.of(2026, 8, 20), "idem-1");
+        verify(completionService).markSent(1L, "claim-token-1", NOW);
+        verify(completionService, never()).cancelClaimedJob(any(), any());
+        verify(activityPublisher).publishSuccess(eq(ActivityType.REMINDER_EMAIL_SENT), eq("ReminderEmailOutbox"), eq("1"), any(String.class));
+    }
+
+    @Test
+    void processPendingReminderJobs_shouldSkipSmtpAndCancelClaim_whenReminderTaskIsMissing() {
+        when(repository.findDispatchableIds(anyList(), eq(NOW), any(Pageable.class))).thenReturn(List.of(1L));
+        var job = claimedJob(1L, 1);
+        when(claimService.claim(eq(1L), any(String.class), eq(NOW))).thenReturn(Optional.of(job));
+        when(sendReminderTaskRepository.findById(SendReminderTask.SINGLETON_ID)).thenReturn(Optional.empty());
+        when(completionService.cancelClaimedJob(1L, "claim-token-1")).thenReturn(true);
+
+        processor.processPendingReminderJobs();
+
+        verifyNoInteractions(emailReminderService);
+        verify(completionService).cancelClaimedJob(1L, "claim-token-1");
+        verify(completionService, never()).markSent(any(), any(), any());
+        verify(completionService, never()).markTransientFailure(any(), any(), any(), any());
+        verify(completionService, never()).markPermanentFailure(any(), any(), any(), any());
+        verifyNoInteractions(activityPublisher);
+    }
+
+    private void stubReminderTask(boolean active, boolean disabledByAdmin) {
+        SendReminderTask task = new SendReminderTask();
+        task.setActive(active);
+        task.setDisabledByAdmin(disabledByAdmin);
+        when(sendReminderTaskRepository.findById(SendReminderTask.SINGLETON_ID)).thenReturn(Optional.of(task));
     }
 
     private static ReminderEmailOutboxClaimService.ClaimedReminderEmailJob claimedJob(long id, int attempt) {

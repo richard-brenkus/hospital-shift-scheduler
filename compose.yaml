@@ -1,0 +1,34 @@
+services:
+
+  mysql:
+    image: mysql:8
+    environment:
+      MYSQL_DATABASE: hospital_shift_scheduler_db
+      MYSQL_USER: shiftSchedulerAdmin
+      MYSQL_PASSWORD: ${MYSQL_APP_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+    volumes:
+      - hospital-shift-scheduler-mysql-data:/var/lib/mysql
+    healthcheck:
+      test: [ "CMD", "mysqladmin", "ping", "-h", "localhost" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    image: hospital-shift-scheduler:1.0
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/hospital_shift_scheduler_db
+      DB_USERNAME: shiftSchedulerAdmin
+      DB_PASSWORD: ${MYSQL_APP_PASSWORD}
+      SPRING_MAIL_USERNAME: no_username_needed_for_non-prod_environment
+      SPRING_MAIL_PASSWORD: no_password_needed_for_non-prod_environment
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+volumes:
+  hospital-shift-scheduler-mysql-data:
